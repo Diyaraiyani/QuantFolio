@@ -1,0 +1,102 @@
+# main.py
+import argparse
+import os
+import sys
+import pandas as pd
+
+# Add src/ to Python's module search path
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "src")))
+
+from backtester import Backtester
+from dashboard import plot_backtest
+from data_fetcher import fetch_data
+from efficient_frontier import simulate_efficient_frontier
+from metrics import generate_tearsheet
+from portfolio import PortfolioBacktester
+from portfolio_optimizer import optimize_portfolio_weights
+from strategies.rsi_mean_reversion import RSIMeanReversionStrategy
+from strategies.sma_crossover import SMACrossoverStrategy
+from validator import train_test_validate
+
+
+def load_ticker_data(ticker: str, start: str, end: str) -> pd.DataFrame:
+    """Loads market data from local cache if available, otherwise fetches and caches it."""
+    os.makedirs("data_cache", exist_ok=True)
+    cache_path = f"data_cache/{ticker}_{start}_{end}.csv"
+
+    if os.path.exists(cache_path):
+        return pd.read_csv(cache_path, index_col=0, parse_dates=True)
+
+    print(f"Fetching {ticker} ({start} to {end})...")
+    df = fetch_data([ticker], start, end)
+    if df.empty:
+        raise ValueError(f"Failed to download data for {ticker}. Check your internet/DNS.")
+    df.to_csv(cache_path)
+    return df
+
+
+def get_strategy(name: str):
+    if name == "sma":
+        return SMACrossoverStrategy(short_window=20, long_window=50), "SMA Crossover (20/50)"
+    elif name == "rsi":
+        return RSIMeanReversionStrategy(window=14, oversold=30, overbought=70), "RSI Mean Reversion (14)"
+    raise ValueError(f"Unknown strategy: {name}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="QuantFolio — Modular Quantitative Trading Engine")
+    parser.add_argument(
+        "--mode",
+        choices=["backtest", "validate", "portfolio", "frontier"],
+        default="backtest",
+        help="Execution mode (default: backtest)",
+    )
+    parser.add_argument(
+        "--tickers",
+        nargs="+",
+        default=["AAPL"],
+        help="One or more stock tickers (e.g., --tickers AAPL MSFT GOOGL AMZN)",
+    )
+    parser.add_argument("--start", default="2022-01-01", help="Start date (YYYY-MM-DD)")
+    parser.add_argument("--end", default="2024-01-01", help="End date (YYYY-MM-DD)")
+    parser.add_argument("--strategy", choices=["sma", "rsi"], default="sma", help="Trading strategy")
+    parser.add_argument("--capital", type=float, default=10000.0, help="Initial capital in USD")
+    parser.add_argument("--optimize", action="store_true", help="Use MPT Max-Sharpe weights in portfolio mode")
+    parser.add_argument("--plot", action="store_true", help="Open interactive Plotly dashboard")
+
+    args = parser.parse_args()
+    strategy, strategy_label = get_strategy(args.strategy)
+
+    if args.mode == "backtest":
+        ticker = args.tickers[0]
+        df = load_ticker_data(ticker, args.start, args.end)
+        engine = Backtester(initial_capital=args.capital, commission=0.001)
+        results = engine.run(df, strategy)
+        engine.summarize(results)
+        generate_tearsheet(results)
+        if args.plot:
+            plot_backtest(results, ticker=ticker, strategy_name=strategy_label)
+
+    elif args.mode == "validate":
+        ticker = args.tickers[0]
+        df = load_ticker_data(ticker, args.start, args.end)
+        train_test_validate(df, short_windows=[5, 10, 15, 20, 30], long_windows=[30, 50, 75, 100, 150])
+
+    elif args.mode == "portfolio":
+        data_dict = {t: load_ticker_data(t, args.start, args.end) for t in args.tickers}
+        weights = optimize_portfolio_weights(data_dict) if args.optimize else None
+        if weights:
+            print("\n--- Optimal Max-Sharpe Weights ---")
+            for t, w in weights.items():
+                print(f"{t:<8}: {w * 100:.2f}%")
+        engine = PortfolioBacktester(initial_capital=args.capital, commission=0.001, weights=weights)
+        port_df, asset_summary = engine.run(data_dict, strategy)
+        engine.summarize(port_df, asset_summary)
+
+    elif args.mode == "frontier":
+        data_dict = {t: load_ticker_data(t, args.start, args.end) for t in args.tickers}
+        simulate_efficient_frontier(data_dict, num_portfolios=5000)
+
+
+if __name__ == "__main__":
+    main()
