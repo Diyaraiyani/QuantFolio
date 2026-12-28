@@ -21,3 +21,11 @@ Thumbs.db
 
 #data
 data_cache/
+
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data_cache/
+*.csv
+.DS_Store
