@@ -40,3 +40,4 @@ QuantFolio/
     ├── test_features.py          # Technical indicator unit tests
     ├── test_backtester.py        # Look-ahead bias, commission, and metric tests
     └── test_portfolio.py         # Multi-asset and MPT constraint tests
+    ![QuantFolio CI](https://github.com/Diyaraiyani/QuantFolio/actions/workflows/ci.yml/badge.svg)
