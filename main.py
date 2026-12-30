@@ -19,6 +19,7 @@ from strategies.rsi_mean_reversion import RSIMeanReversionStrategy
 from strategies.sma_crossover import SMACrossoverStrategy
 from validator import train_test_validate
 from walk_forward import print_walk_forward_report, run_walk_forward
+from compare import compare_strategies, plot_strategy_comparison
 
 
 def load_ticker_data(ticker: str, start: str, end: str) -> pd.DataFrame:
@@ -51,7 +52,7 @@ def main():
     parser = argparse.ArgumentParser(description="QuantFolio — Modular Quantitative Trading Engine")
     parser.add_argument(
         "--mode",
-        choices=["backtest", "validate", "walk_forward", "portfolio", "frontier"],
+        choices=["backtest", "validate", "walk_forward", "portfolio", "frontier","compare"],
         default="backtest",
         help="Execution mode (default: backtest)",
     )
@@ -113,6 +114,15 @@ def main():
     elif args.mode == "frontier":
         data_dict = {t: load_ticker_data(t, args.start, args.end) for t in args.tickers}
         simulate_efficient_frontier(data_dict, num_portfolios=5000)
+
+    elif args.mode == "compare":
+        ticker = args.tickers[0]
+        df = load_ticker_data(ticker, args.start, args.end)
+        leaderboard, results_map = compare_strategies(df, initial_capital=args.capital)
+        print(f"\n--- Strategy Comparison Matrix: {ticker} ({args.start} to {args.end}) ---")
+        print(leaderboard.to_string(index=False))
+        if args.plot:
+            plot_strategy_comparison(results_map, ticker=ticker)
 
 
 if __name__ == "__main__":
