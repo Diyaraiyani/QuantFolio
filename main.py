@@ -14,9 +14,11 @@ from efficient_frontier import simulate_efficient_frontier
 from metrics import generate_tearsheet
 from portfolio import PortfolioBacktester
 from portfolio_optimizer import optimize_portfolio_weights
+from strategies.bollinger_bands import BollingerBandsStrategy
 from strategies.rsi_mean_reversion import RSIMeanReversionStrategy
 from strategies.sma_crossover import SMACrossoverStrategy
 from validator import train_test_validate
+from walk_forward import print_walk_forward_report, run_walk_forward
 
 
 def load_ticker_data(ticker: str, start: str, end: str) -> pd.DataFrame:
@@ -40,6 +42,8 @@ def get_strategy(name: str):
         return SMACrossoverStrategy(short_window=20, long_window=50), "SMA Crossover (20/50)"
     elif name == "rsi":
         return RSIMeanReversionStrategy(window=14, oversold=30, overbought=70), "RSI Mean Reversion (14)"
+    elif name == "bb":
+        return BollingerBandsStrategy(window=20, num_std=2.0), "Bollinger Bands (20, 2σ)"
     raise ValueError(f"Unknown strategy: {name}")
 
 
@@ -47,7 +51,7 @@ def main():
     parser = argparse.ArgumentParser(description="QuantFolio — Modular Quantitative Trading Engine")
     parser.add_argument(
         "--mode",
-        choices=["backtest", "validate", "portfolio", "frontier"],
+        choices=["backtest", "validate", "walk_forward", "portfolio", "frontier"],
         default="backtest",
         help="Execution mode (default: backtest)",
     )
@@ -59,7 +63,7 @@ def main():
     )
     parser.add_argument("--start", default="2022-01-01", help="Start date (YYYY-MM-DD)")
     parser.add_argument("--end", default="2024-01-01", help="End date (YYYY-MM-DD)")
-    parser.add_argument("--strategy", choices=["sma", "rsi"], default="sma", help="Trading strategy")
+    parser.add_argument("--strategy", choices=["sma", "rsi", "bb"], default="sma", help="Trading strategy")
     parser.add_argument("--capital", type=float, default=10000.0, help="Initial capital in USD")
     parser.add_argument("--optimize", action="store_true", help="Use MPT Max-Sharpe weights in portfolio mode")
     parser.add_argument("--plot", action="store_true", help="Open interactive Plotly dashboard")
@@ -81,6 +85,19 @@ def main():
         ticker = args.tickers[0]
         df = load_ticker_data(ticker, args.start, args.end)
         train_test_validate(df, short_windows=[5, 10, 15, 20, 30], long_windows=[30, 50, 75, 100, 150])
+
+    elif args.mode == "walk_forward":
+        ticker = args.tickers[0]
+        df = load_ticker_data(ticker, args.start, args.end)
+        stitched, summary = run_walk_forward(
+            df,
+            short_windows=[5, 10, 15, 20, 30],
+            long_windows=[30, 50, 75, 100, 150],
+            train_size=252,
+            test_size=63,
+            initial_capital=args.capital,
+        )
+        print_walk_forward_report(stitched, summary, initial_capital=args.capital)
 
     elif args.mode == "portfolio":
         data_dict = {t: load_ticker_data(t, args.start, args.end) for t in args.tickers}
