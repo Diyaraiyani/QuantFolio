@@ -20,6 +20,7 @@ from strategies.sma_crossover import SMACrossoverStrategy
 from validator import train_test_validate
 from walk_forward import print_walk_forward_report, run_walk_forward
 from compare import compare_strategies, plot_strategy_comparison
+from cost_sensitivity import plot_cost_sensitivity, run_cost_sensitivity
 
 
 def load_ticker_data(ticker: str, start: str, end: str) -> pd.DataFrame:
@@ -52,7 +53,7 @@ def main():
     parser = argparse.ArgumentParser(description="QuantFolio — Modular Quantitative Trading Engine")
     parser.add_argument(
         "--mode",
-        choices=["backtest", "validate", "walk_forward", "portfolio", "frontier","compare"],
+        choices=["backtest", "validate", "walk_forward", "portfolio", "frontier","compare","costs"],
         default="backtest",
         help="Execution mode (default: backtest)",
     )
@@ -123,6 +124,15 @@ def main():
         print(leaderboard.to_string(index=False))
         if args.plot:
             plot_strategy_comparison(results_map, ticker=ticker)
+
+    elif args.mode == "costs":
+        ticker = args.tickers[0]
+        df = load_ticker_data(ticker, args.start, args.end)
+        results_df, summary_df, bench_returns = run_cost_sensitivity(df, initial_capital=args.capital)
+        print(f"\n--- Cost Sensitivity Summary: {ticker} ({args.start} to {args.end}) ---")
+        print(summary_df.to_string(index=False))
+        if args.plot:
+            plot_cost_sensitivity(results_df, bench_returns, ticker=ticker)
 
 
 if __name__ == "__main__":
