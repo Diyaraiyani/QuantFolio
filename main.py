@@ -21,6 +21,7 @@ from validator import train_test_validate
 from walk_forward import print_walk_forward_report, run_walk_forward
 from compare import compare_strategies, plot_strategy_comparison
 from cost_sensitivity import plot_cost_sensitivity, run_cost_sensitivity
+from monte_carlo import plot_monte_carlo, print_monte_carlo_report, run_monte_carlo_stress_test
 
 
 def load_ticker_data(ticker: str, start: str, end: str) -> pd.DataFrame:
@@ -53,7 +54,7 @@ def main():
     parser = argparse.ArgumentParser(description="QuantFolio — Modular Quantitative Trading Engine")
     parser.add_argument(
         "--mode",
-        choices=["backtest", "validate", "walk_forward", "portfolio", "frontier","compare","costs"],
+        choices=["backtest", "validate", "walk_forward", "portfolio", "frontier","compare","costs","stress"],
         default="backtest",
         help="Execution mode (default: backtest)",
     )
@@ -69,7 +70,8 @@ def main():
     parser.add_argument("--capital", type=float, default=10000.0, help="Initial capital in USD")
     parser.add_argument("--optimize", action="store_true", help="Use MPT Max-Sharpe weights in portfolio mode")
     parser.add_argument("--plot", action="store_true", help="Open interactive Plotly dashboard")
-
+    parser.add_argument("--sims", type=int, default=1000, help="Number of Monte Carlo simulations (stress mode)")
+    parser.add_argument("--block-size", type=int, default=5, help="Bootstrap block length in days (stress mode)")
     args = parser.parse_args()
     strategy, strategy_label = get_strategy(args.strategy)
 
@@ -133,7 +135,26 @@ def main():
         print(summary_df.to_string(index=False))
         if args.plot:
             plot_cost_sensitivity(results_df, bench_returns, ticker=ticker)
-
+    elif args.mode == "stress":
+        ticker = args.tickers[0]
+        df = load_ticker_data(ticker, args.start, args.end)
+        engine = Backtester(initial_capital=args.capital, commission=0.001)
+        results = engine.run(df, strategy)
+        paths, summary = run_monte_carlo_stress_test(
+            results,
+            num_simulations=args.sims,
+            initial_capital=args.capital,
+            block_size=args.block_size,
+        )
+        print_monte_carlo_report(summary, ticker=ticker, strategy_name=strategy_label)
+        if args.plot:
+            plot_monte_carlo(
+                results,
+                paths,
+                initial_capital=args.capital,
+                ticker=ticker,
+                strategy_name=strategy_label,
+            )
 
 if __name__ == "__main__":
     main()
