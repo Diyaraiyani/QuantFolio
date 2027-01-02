@@ -4,85 +4,151 @@ import pandas as pd
 
 
 def calculate_annualized_return(returns: pd.Series, trading_days: int = 252) -> float:
-    """Calculates the Compound Annual Growth Rate (CAGR) from daily returns."""
-    total_return = (1 + returns).prod()
-    num_years = len(returns) / trading_days
-    if num_years == 0:
+    """Calculates Compound Annual Growth Rate (CAGR) from a series of daily returns."""
+    clean = returns.dropna()
+    if len(clean) == 0:
         return 0.0
-    return (total_return ** (1 / num_years)) - 1
+    compounded = float((1.0 + clean).prod())
+    if compounded <= 0:
+        return -1.0
+    return float(compounded ** (trading_days / len(clean)) - 1.0)
 
 
 def calculate_annualized_volatility(returns: pd.Series, trading_days: int = 252) -> float:
-    """Calculates the annualized standard deviation of daily returns."""
-    return returns.std() * np.sqrt(trading_days)
+    """Calculates annualized standard deviation of daily returns."""
+    clean = returns.dropna()
+    if len(clean) < 2:
+        return 0.0
+    return float(clean.std() * np.sqrt(trading_days))
 
 
 def calculate_sharpe_ratio(
-    returns: pd.Series, risk_free_rate: float = 0.02, trading_days: int = 252
+    returns: pd.Series,
+    risk_free_rate: float = 0.02,
+    trading_days: int = 252,
 ) -> float:
     """Calculates the annualized Sharpe Ratio."""
-    excess_returns = returns - (risk_free_rate / trading_days)
-    std = excess_returns.std()
-    if std == 0 or np.isnan(std):
+    clean = returns.dropna()
+    if len(clean) < 2:
         return 0.0
-    return (excess_returns.mean() / std) * np.sqrt(trading_days)
-
-
-def calculate_max_drawdown(portfolio_values: pd.Series) -> float:
-    """Calculates the Maximum Drawdown (largest peak-to-trough percentage drop)."""
-    rolling_max = portfolio_values.cummax()
-    drawdown = (portfolio_values - rolling_max) / rolling_max
-    return drawdown.min()
-
-
-def calculate_win_rate(returns: pd.Series, positions: pd.Series) -> float:
-    """Calculates the percentage of active trading days with positive returns."""
-    active_returns = returns[positions != 0]
-    if len(active_returns) == 0:
+    std = float(clean.std())
+    if np.isclose(std, 0.0) or np.isnan(std):
         return 0.0
-    return (active_returns > 0).sum() / len(active_returns)
+    daily_rf = risk_free_rate / trading_days
+    excess_mean = float((clean - daily_rf).mean())
+    return float(np.sqrt(trading_days) * excess_mean / std)
 
 
-def generate_tearsheet(results: pd.DataFrame, risk_free_rate: float = 0.02) -> dict:
-    """Compiles all risk and performance metrics into a formatted tearsheet."""
-    strat_returns = results['Strategy_Return']
-    port_values = results['Portfolio_Value']
-    positions = results['Position']
+def calculate_sortino_ratio(
+    returns: pd.Series,
+    risk_free_rate: float = 0.02,
+    trading_days: int = 252,
+) -> float:
+    """
+    Calculates the annualized Sortino Ratio using full-sample target downside deviation
+    (penalizing only returns below the daily risk-free threshold).
+    """
+    clean = returns.dropna()
+    if len(clean) < 2:
+        return 0.0
+    daily_rf = risk_free_rate / trading_days
+    excess = clean - daily_rf
+    downside_diff = np.minimum(excess.to_numpy(dtype=float), 0.0)
+    downside_dev = float(np.sqrt(np.mean(downside_diff ** 2)))
+    if np.isclose(downside_dev, 0.0):
+        return 0.0
+    return float(np.sqrt(trading_days) * float(excess.mean()) / downside_dev)
 
-    cagr = calculate_annualized_return(strat_returns)
-    volatility = calculate_annualized_volatility(strat_returns)
+
+def calculate_max_drawdown(equity_curve: pd.Series) -> float:
+    """Calculates maximum peak-to-trough percentage drawdown (returned as a negative float)."""
+    clean = equity_curve.dropna()
+    if len(clean) == 0:
+        return 0.0
+    rolling_max = clean.cummax()
+    drawdowns = (clean - rolling_max) / rolling_max
+    return float(drawdowns.min())
+
+
+def calculate_calmar_ratio(
+    returns: pd.Series,
+    equity_curve: pd.Series,
+    trading_days: int = 252,
+) -> float:
+    """Calculates the Calmar Ratio (CAGR divided by absolute Maximum Drawdown)."""
+    max_dd = abs(calculate_max_drawdown(equity_curve))
+    if np.isclose(max_dd, 0.0):
+        return 0.0
+    cagr = calculate_annualized_return(returns, trading_days=trading_days)
+    return float(cagr / max_dd)
+
+
+def calculate_var(returns: pd.Series, confidence_level: float = 0.95) -> float:
+    """
+    Calculates Historical daily Value at Risk (VaR) at the given confidence level.
+    Returned as a decimal (e.g., -0.025 indicates a 2.5% worst daily loss threshold).
+    """
+    clean = returns.dropna().to_numpy(dtype=float)
+    if len(clean) == 0:
+        return 0.0
+    alpha = (1.0 - confidence_level) * 100.0
+    return float(np.percentile(clean, alpha))
+
+
+def calculate_cvar(returns: pd.Series, confidence_level: float = 0.95) -> float:
+    """
+    Calculates Historical daily Conditional Value at Risk (CVaR / Expected Shortfall):
+    the average return across all days worse than or equal to the VaR threshold.
+    """
+    clean = returns.dropna().to_numpy(dtype=float)
+    if len(clean) == 0:
+        return 0.0
+    var_threshold = calculate_var(returns, confidence_level=confidence_level)
+    tail_losses = clean[clean <= var_threshold]
+    if len(tail_losses) == 0:
+        return var_threshold
+    return float(tail_losses.mean())
+
+
+def generate_tearsheet(
+    results: pd.DataFrame,
+    risk_free_rate: float = 0.02,
+    confidence_level: float = 0.95,
+) -> dict:
+    """Prints and returns a full institutional risk & performance tearsheet."""
+    strat_returns = results["Strategy_Return"]
+    equity = results["Portfolio_Value"]
+
+    cagr = calculate_annualized_return(strat_returns) * 100
+    ann_vol = calculate_annualized_volatility(strat_returns) * 100
     sharpe = calculate_sharpe_ratio(strat_returns, risk_free_rate=risk_free_rate)
-    max_dd = calculate_max_drawdown(port_values)
-    win_rate = calculate_win_rate(strat_returns, positions)
+    sortino = calculate_sortino_ratio(strat_returns, risk_free_rate=risk_free_rate)
+    max_dd = calculate_max_drawdown(equity) * 100
+    calmar = calculate_calmar_ratio(strat_returns, equity)
+    var_95 = calculate_var(strat_returns, confidence_level=confidence_level) * 100
+    cvar_95 = calculate_cvar(strat_returns, confidence_level=confidence_level) * 100
 
-    metrics = {
-        "Annualized Return (CAGR)": f"{cagr * 100:.2f}%",
-        "Annualized Volatility": f"{volatility * 100:.2f}%",
+    if "Position" in results.columns:
+        active_returns = strat_returns[results["Position"] != 0]
+    else:
+        active_returns = strat_returns.iloc[1:]
+    win_rate = float((active_returns > 0).mean() * 100) if len(active_returns) > 0 else 0.0
+
+    conf_pct = int(round(confidence_level * 100))
+    tearsheet = {
+        "Annualized Return (CAGR)": f"{cagr:.2f}%",
+        "Annualized Volatility": f"{ann_vol:.2f}%",
         "Sharpe Ratio": f"{sharpe:.2f}",
-        "Maximum Drawdown": f"{max_dd * 100:.2f}%",
-        "Active-Day Win Rate": f"{win_rate * 100:.2f}%",
+        "Sortino Ratio": f"{sortino:.2f}",
+        "Calmar Ratio": f"{calmar:.2f}",
+        "Max Drawdown": f"{max_dd:.2f}%",
+        f"Daily Historical VaR ({conf_pct}%)": f"{var_95:.2f}%",
+        f"Daily CVaR / ES ({conf_pct}%)": f"{cvar_95:.2f}%",
+        "Active-Day Win Rate": f"{win_rate:.2f}%",
     }
 
-    print("\n--- Risk & Performance Tearsheet ---")
-    for key, value in metrics.items():
-        print(f"{key:<28}: {value}")
+    print("\n--- Institutional Risk & Performance Tearsheet ---")
+    for metric, value in tearsheet.items():
+        print(f"{metric:<30}: {value}")
 
-    return metrics
-
-
-if __name__ == "__main__":
-    from data_fetcher import fetch_data
-    from features import add_moving_averages
-    from strategies.sma_crossover import SMACrossoverStrategy
-    from backtester import Backtester
-
-    print("Running full backtest & risk analysis for AAPL (2023)...")
-    df = fetch_data(["AAPL"], "2023-01-01", "2024-01-01")
-    df = add_moving_averages(df, short_window=20, long_window=50)
-
-    strategy = SMACrossoverStrategy(short_window=20, long_window=50)
-    engine = Backtester(initial_capital=10000.0, commission=0.001)
-
-    results = engine.run(df, strategy)
-    engine.summarize(results)
-    generate_tearsheet(results)
+    return tearsheet
